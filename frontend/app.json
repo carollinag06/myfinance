@@ -4,7 +4,10 @@
     "slug": "myfinance",
     "version": "1.0.0",
     "orientation": "portrait",
-    "scheme": "myfinance",
+    "scheme": [
+      "myfinance",
+      "com.myfinance.finapp"
+    ],
     "userInterfaceStyle": "dark",
     "plugins": [
       "expo-router",
@@ -17,7 +20,13 @@
           "microphonePermission": false
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.REPLACE_WITH_REVERSED_IOS_CLIENT_ID"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false

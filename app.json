@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "20389c35-41ae-40fa-9e4a-3a1a4165ef22"
+      }
+    },
+    "android": {
+      "package": "com.caroll123456.myfinance"
+    }
+  }
+}

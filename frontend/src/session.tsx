@@ -8,6 +8,16 @@ interface Session {
   usuario: Usuario;
 }
 
+export class ContaCriadaSemCodigoError extends Error {
+  constructor(
+    message = 'Sua conta foi criada, mas não conseguimos enviar o código. Entre pelo login para receber um novo.',
+  ) {
+    super(message);
+    this.name = 'ContaCriadaSemCodigoError';
+    Object.setPrototypeOf(this, ContaCriadaSemCodigoError.prototype);
+  }
+}
+
 interface AuthContextValue {
   usuario: Usuario | null;
   pronto: boolean;
@@ -107,7 +117,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const cadastrar = useCallback(async (nome: string, email: string, senha: string) => {
     await api.register(nome.trim(), email.trim().toLowerCase(), senha);
-    await entrar(email, senha);
+    try {
+      await entrar(email, senha);
+    } catch {
+      throw new ContaCriadaSemCodigoError();
+    }
   }, [entrar]);
 
   const sair = useCallback(async () => {
@@ -119,7 +133,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const atualizarUsuario = useCallback(async (updated: Usuario) => {
     const raw = await readSession();
-    if (!raw) return;
+    if (!raw) {
+      setUsuario(updated);
+      return;
+    }
     const session = JSON.parse(raw) as Session;
     const next = { ...session, usuario: updated };
     await writeSession(JSON.stringify(next));

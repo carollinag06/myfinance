@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
-import { Link } from 'expo-router';
+import { GoogleSignin, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
+import { Link, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -21,23 +22,46 @@ import { colors } from '../../src/theme';
 
 WebBrowser.maybeCompleteAuthSession();
 
+const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
+const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+
 const googleClientId = Platform.select({
-  android: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
-  ios: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
-  default: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+  android: googleAndroidClientId,
+  ios: googleIosClientId,
+  default: googleWebClientId,
 });
 
 export default function LoginScreen() {
   const { entrar, entrarComGoogle, desafio } = useAuth();
-  const [email, setEmail] = useState('');
+  const { email: emailParam } = useLocalSearchParams<{ email?: string | string[] }>();
+  const [email, setEmail] = useState(typeof emailParam === 'string' ? emailParam : '');
   const [senha, setSenha] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const senhaRef = useRef<TextInput>(null);
+  // Evita reenviar o mesmo id_token ao backend caso o efeito rode de novo.
+  const tokenProcessado = useRef<string | null>(null);
+
+  // Cada plataforma usa seu próprio client ID. Os schemes de redirect ficam em app.json.
   const [googleRequest, googleResponse, promptGoogle] = Google.useIdTokenAuthRequest({
     clientId: googleClientId || 'not-configured',
+    scopes: ['openid', 'profile', 'email'],
+    androidClientId: googleAndroidClientId,
+    iosClientId: googleIosClientId,
+    webClientId: googleWebClientId,
     selectAccount: true,
-  }, { scheme: 'myfinance' });
+  });
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      GoogleSignin.configure({ webClientId: googleWebClientId });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof emailParam === 'string') setEmail(emailParam);
+  }, [emailParam]);
 
   useEffect(() => {
     if (__DEV__ && googleRequest?.redirectUri) {
@@ -46,26 +70,78 @@ export default function LoginScreen() {
   }, [googleRequest?.redirectUri]);
 
   useEffect(() => {
-    if (googleResponse?.type !== 'success') return;
+    if (!googleResponse) return;
+
+    if (googleResponse.type === 'error') {
+      setError(googleResponse.error?.message || 'Não foi possível entrar com Google.');
+      setLoading(false);
+      return;
+    }
+    if (googleResponse.type === 'dismiss' || googleResponse.type === 'cancel') {
+      setLoading(false);
+      return;
+    }
+    if (googleResponse.type !== 'success') return;
+
     const idToken = googleResponse.params.id_token || googleResponse.authentication?.idToken;
     if (!idToken) {
       setError('O Google não retornou um token de identidade.');
       setLoading(false);
       return;
     }
+    if (tokenProcessado.current === idToken) return;
+    tokenProcessado.current = idToken;
+
     void entrarComGoogle(idToken)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Não foi possível entrar com Google.'))
+      .catch((e) => {
+        tokenProcessado.current = null; // permite tentar de novo
+        setError(e instanceof Error ? e.message : 'Não foi possível entrar com Google.');
+      })
       .finally(() => setLoading(false));
   }, [googleResponse, entrarComGoogle]);
 
   async function submitGoogle() {
     if (loading) return;
     setError('');
+
+    if (Platform.OS !== 'web') {
+      if (!googleWebClientId) {
+        setError('Configure o ID OAuth Web do Google para obter o token de acesso.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+        const result = await GoogleSignin.signIn();
+        if (result.type === 'cancelled') return;
+
+        const idToken = result.data.idToken;
+        if (!idToken) throw new Error('O Google não retornou um token de identidade.');
+        await entrarComGoogle(idToken);
+      } catch (e) {
+        if (isErrorWithCode(e) && e.code === statusCodes.SIGN_IN_CANCELLED) return;
+        if (isErrorWithCode(e) && e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+          setError('O Google Play Services está indisponível. Atualize-o e tente novamente.');
+        } else if (isErrorWithCode(e) && e.code === statusCodes.IN_PROGRESS) {
+          setError('O login com Google já está em andamento. Aguarde e tente novamente.');
+        } else {
+          setError('Não foi possível entrar com Google. Confira a configuração da conta e tente novamente.');
+        }
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    setError(`Redirect: ${googleRequest?.redirectUri}`); // REMOVER após diagnosticar o redirect.
     if (!googleClientId) {
       setError('Configure o ID do Google OAuth no arquivo frontend/.env.');
       return;
     }
-    if (!googleRequest) return;
+    if (!googleRequest) {
+      setError('O login com Google ainda está carregando. Tente novamente em instantes.');
+      return;
+    }
     setLoading(true);
     try {
       const result = await promptGoogle();
@@ -133,7 +209,7 @@ export default function LoginScreen() {
                 textContentType="emailAddress"
                 maxLength={150}
                 returnKeyType="next"
-                blurOnSubmit={false}
+                submitBehavior="submit"
                 onSubmitEditing={() => senhaRef.current?.focus()}
               />
               <PasswordField
@@ -146,11 +222,17 @@ export default function LoginScreen() {
                 autoComplete="password"
                 textContentType="password"
                 returnKeyType="go"
-                onSubmitEditing={submit}
+                onSubmitEditing={() => { void submit(); }}
               />
               {error ? <InlineNotice>{error}</InlineNotice> : null}
               <PrimaryButton label="Entrar" onPress={submit} loading={loading} />
-              <Pressable onPress={submitGoogle} disabled={loading} style={styles.googleButton} accessibilityRole="button" accessibilityLabel="Entrar com Google">
+              <Pressable
+                onPress={submitGoogle}
+                disabled={loading}
+                style={styles.googleButton}
+                accessibilityRole="button"
+                accessibilityLabel="Entrar com Google"
+              >
                 <Ionicons name="logo-google" size={20} color={colors.text} />
                 <Text style={styles.googleButtonText}>Entrar com Google</Text>
               </Pressable>

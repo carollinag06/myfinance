@@ -11,10 +11,14 @@ import {
   View,
 } from 'react-native';
 import { PasswordField } from '../../src/PasswordField';
-import { useAuth } from '../../src/session';
+import { ContaCriadaSemCodigoError, useAuth } from '../../src/session';
+import { ApiError } from '../../src/api';
 import { CodigoLoginForm } from '../../src/CodigoLoginForm';
 import { colors } from '../../src/theme';
 import { Field, InlineNotice, PrimaryButton, Screen } from '../../src/ui';
+
+const SENHA_MIN_CARACTERES = 8;
+const SENHA_MAX_BYTES = 72;
 
 function utf8ByteLength(value: string) {
   let length = 0;
@@ -32,14 +36,28 @@ export default function RegisterScreen() {
   const [senha, setSenha] = useState('');
   const [confirmacao, setConfirmacao] = useState('');
   const [error, setError] = useState('');
+  const [contaCriada, setContaCriada] = useState(false);
+  const [emailExistente, setEmailExistente] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Field precisa usar forwardRef (src/ui) para que emailRef funcione.
   const emailRef = useRef<TextInput>(null);
   const senhaRef = useRef<TextInput>(null);
   const confirmacaoRef = useRef<TextInput>(null);
 
+  const senhaBytes = utf8ByteLength(senha);
+  const senhaCurta = senha.length < SENHA_MIN_CARACTERES;
+  const senhaLonga = senhaBytes > SENHA_MAX_BYTES;
+  const senhaValida = !senhaCurta && !senhaLonga;
+
+  const hintTexto = senhaLonga
+    ? 'Senha muito longa. Encurte um pouco (acentos e emojis ocupam mais espaço).'
+    : 'Use pelo menos 8 caracteres.';
+
   async function submit() {
     if (loading) return;
     setError('');
+    setContaCriada(false);
+    setEmailExistente(false);
 
     const nomeLimpo = nome.trim();
     const emailLimpo = email.trim().toLowerCase();
@@ -55,12 +73,12 @@ export default function RegisterScreen() {
       setError('Confira o endereço de e-mail.');
       return;
     }
-    if (senha.length < 8) {
+    if (senhaCurta) {
       setError('Use uma senha com pelo menos 8 caracteres.');
       return;
     }
-    if (utf8ByteLength(senha) > 72) {
-      setError('A senha excede o limite de 72 bytes. Reduza o tamanho e tente novamente.');
+    if (senhaLonga) {
+      setError('A senha é muito longa. Encurte um pouco e tente novamente.');
       return;
     }
     if (senha !== confirmacao) {
@@ -72,7 +90,13 @@ export default function RegisterScreen() {
     try {
       await cadastrar(nomeLimpo, emailLimpo, senha);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível criar a conta.');
+      if (e instanceof ContaCriadaSemCodigoError) {
+        setContaCriada(true);
+        setError(e.message);
+      } else {
+        setError(e instanceof Error ? e.message : 'Não foi possível criar a conta.');
+        if (e instanceof ApiError && e.status === 409) setEmailExistente(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -111,13 +135,13 @@ export default function RegisterScreen() {
                 textContentType="name"
                 maxLength={100}
                 returnKeyType="next"
-                blurOnSubmit={false}
+                submitBehavior="submit"
                 onSubmitEditing={() => emailRef.current?.focus()}
               />
               <Field
                 ref={emailRef}
                 value={email}
-                onChangeText={(value) => { setEmail(value); setError(''); }}
+                onChangeText={(value) => { setEmail(value); setError(''); setEmailExistente(false); }}
                 placeholder="E-mail"
                 accessibilityLabel="E-mail"
                 keyboardType="email-address"
@@ -127,7 +151,7 @@ export default function RegisterScreen() {
                 textContentType="emailAddress"
                 maxLength={150}
                 returnKeyType="next"
-                blurOnSubmit={false}
+                submitBehavior="submit"
                 onSubmitEditing={() => senhaRef.current?.focus()}
               />
               <PasswordField
@@ -140,16 +164,16 @@ export default function RegisterScreen() {
                 autoComplete="new-password"
                 textContentType="newPassword"
                 returnKeyType="next"
-                blurOnSubmit={false}
+                submitBehavior="submit"
                 onSubmitEditing={() => confirmacaoRef.current?.focus()}
               />
               <View style={styles.passwordHint}>
                 <Ionicons
-                  name={senha.length >= 8 ? 'checkmark-circle' : 'information-circle-outline'}
+                  name={senhaValida ? 'checkmark-circle' : senhaLonga ? 'alert-circle' : 'information-circle-outline'}
                   size={16}
-                  color={senha.length >= 8 ? colors.success : colors.muted}
+                  color={senhaValida ? colors.success : senhaLonga ? colors.danger ?? colors.muted : colors.muted}
                 />
-                <Text style={styles.hintText}>Use pelo menos 8 caracteres. Limite: 72 bytes.</Text>
+                <Text style={styles.hintText}>{hintTexto}</Text>
               </View>
               <PasswordField
                 ref={confirmacaoRef}
@@ -164,6 +188,16 @@ export default function RegisterScreen() {
                 onSubmitEditing={() => { void submit(); }}
               />
               {error ? <InlineNotice>{error}</InlineNotice> : null}
+              {contaCriada ? (
+                <Link href={{ pathname: '/(auth)/login', params: { email: email.trim().toLowerCase() } }} style={styles.link}>
+                  Ir para o login
+                </Link>
+              ) : null}
+              {emailExistente ? (
+                <Link href={{ pathname: '/(auth)/login', params: { email: email.trim().toLowerCase() } }} style={styles.link}>
+                  Entrar com este e-mail
+                </Link>
+              ) : null}
               <PrimaryButton label="Criar minha conta" onPress={submit} loading={loading} />
               <Text style={styles.footer}>
                 Já tem conta?{' '}
