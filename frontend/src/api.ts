@@ -65,6 +65,14 @@ const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000').rep
 const usesNgrok = /(^|\.)ngrok(-free)?\.(dev|app|io)$/.test(new URL(API_URL).hostname);
 let accessToken: string | null = null;
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+    Object.setPrototypeOf(this, ApiError.prototype);
+  }
+}
+
 function addTunnelHeaders(headers: Record<string, string>) {
   if (usesNgrok) headers['ngrok-skip-browser-warning'] = 'true';
 }
@@ -100,7 +108,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   if (!response.ok) {
     const details = Array.isArray(payload?.detalhes) ? payload.detalhes.filter((detail: unknown) => typeof detail === 'string') : [];
     const message = details.length ? details.join(' ') : typeof payload?.error === 'string' ? payload.error : 'A solicitação não foi concluída.';
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   if (changedTransactions) notifyTransactionChange();
   return payload as T;
@@ -122,7 +130,7 @@ async function requestMultipart<T>(path: string, method: string, body: FormData)
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const message = typeof payload?.error === 'string' ? payload.error : 'A solicitação não foi concluída.';
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   return payload as T;
 }
