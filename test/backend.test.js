@@ -14,6 +14,8 @@ const { sequelize, Usuario, Categoria, Cartao, Transacao, Orcamento, Fatura } = 
 const { adicionarMeses } = require('../src/services/parcelas');
 const { DEFAULT_CATEGORIES, ensureDefaultCategories } = require('../src/services/defaultCategories');
 const originalConsoleLog = console.log;
+const originalUsuarioFindByPk = Usuario.findByPk;
+let ipSequence = 1;
 
 const user = { id: 7, tipoUsuario: 'usuario' };
 const token = jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '5m' });
@@ -28,12 +30,24 @@ function stub(object, key, replacement) {
 before(() => {
   // The API app logs each response; keep the test output focused on assertions.
   console.log = () => {};
+  app.set('trust proxy', 'loopback');
+  // As rotas não devem depender de um PostgreSQL ativo para validar JWT nos testes.
+  Usuario.findByPk = async function (id, options) {
+    if (options?.attributes?.includes('senhaAlteradaEm')) return { id: Number(id), senhaAlteradaEm: null };
+    return originalUsuarioFindByPk.call(this, id, options);
+  };
 });
 
 after(() => {
   // Do not leave a process-wide logger mutation behind when tests are imported elsewhere.
   console.log = originalConsoleLog;
+  Usuario.findByPk = originalUsuarioFindByPk;
 });
+
+function clienteNovo(requestBuilder) {
+  const ip = `198.51.100.${ipSequence++}`;
+  return requestBuilder.set('X-Forwarded-For', ip);
+}
 
 test('month addition handles month ends, leap years, and year boundaries', () => {
   assert.equal(adicionarMeses('2024-01-31', 1), '2024-02-29');
@@ -148,13 +162,13 @@ test('registration normalizes the email, assigns a regular role, hashes the pass
   t.after(stub(Categoria, 'bulkCreate', async (rows) => { categoryRows = rows; }));
 
   const response = await request(app).post('/usuarios').send({
-    nome: '  Ana Silva  ', email: ' ANA@EXAMPLE.COM ', senha: 'senha-segura-123', tipoUsuario: 'admin'
+    nome: '  Ana Silva  ', email: ' ANA@EXAMPLE.COM ', senha: 'Senha-segura-123!', tipoUsuario: 'admin'
   });
   assert.equal(response.status, 201);
   assert.equal(createdPayload.nome, 'Ana Silva');
   assert.equal(createdPayload.email, 'ana@example.com');
   assert.equal(createdPayload.tipoUsuario, 'usuario');
-  assert.equal(await bcrypt.compare('senha-segura-123', createdPayload.senha), true);
+  assert.equal(await bcrypt.compare('Senha-segura-123!', createdPayload.senha), true);
   assert.equal(Object.hasOwn(response.body, 'senha'), false);
   assert.equal(categoryRows.length, DEFAULT_CATEGORIES.length);
 });
@@ -172,7 +186,7 @@ test('login with correct password sends a code and only the code issues the sess
   t.after(stub(codigoLogin.mailer, 'enviar', async (email, nome, codigo) => { sent.push({ email, codigo }); }));
   t.after(stub(codigoLogin, 'smtpConfigurado', () => true));
 
-  const first = await request(app).post('/usuarios/login').send({ email: ' ANA@EXAMPLE.COM ', senha: 'senha-segura' });
+  const first = await clienteNovo(request(app).post('/usuarios/login')).send({ email: ' ANA@EXAMPLE.COM ', senha: 'senha-segura' });
   assert.equal(first.status, 202);
   assert.equal(first.body.codigoNecessario, true);
   assert.equal(first.body.token, undefined);
@@ -181,16 +195,16 @@ test('login with correct password sends a code and only the code issues the sess
   assert.match(sent[0].codigo, /^\d{6}$/);
 
   const wrong = sent[0].codigo === '000000' ? '111111' : '000000';
-  const bad = await request(app).post('/usuarios/verificar-codigo-login').send({ desafioId: first.body.desafioId, codigo: wrong });
+  const bad = await clienteNovo(request(app).post('/usuarios/verificar-codigo-login')).send({ desafioId: first.body.desafioId, codigo: wrong });
   assert.equal(bad.status, 400);
   assert.equal(bad.body.tentativasRestantes, 4);
 
-  const ok = await request(app).post('/usuarios/verificar-codigo-login').send({ desafioId: first.body.desafioId, codigo: sent[0].codigo });
+  const ok = await clienteNovo(request(app).post('/usuarios/verificar-codigo-login')).send({ desafioId: first.body.desafioId, codigo: sent[0].codigo });
   assert.equal(ok.status, 200);
   assert.equal(Object.hasOwn(ok.body.usuario, 'senha'), false);
   assert.equal(jwt.verify(ok.body.token, process.env.JWT_SECRET).id, user.id);
 
-  const reuse = await request(app).post('/usuarios/verificar-codigo-login').send({ desafioId: first.body.desafioId, codigo: sent[0].codigo });
+  const reuse = await clienteNovo(request(app).post('/usuarios/verificar-codigo-login')).send({ desafioId: first.body.desafioId, codigo: sent[0].codigo });
   assert.equal(reuse.status, 400);
 });
 
@@ -203,19 +217,19 @@ test('login code locks after five wrong attempts and wrong password sends no cod
   t.after(stub(codigoLogin.mailer, 'enviar', async (email, nome, codigo) => { sent.push(codigo); }));
   t.after(stub(codigoLogin, 'smtpConfigurado', () => true));
 
-  const denied = await request(app).post('/usuarios/login').send({ email: 'ana@example.com', senha: 'errada' });
+  const denied = await clienteNovo(request(app).post('/usuarios/login')).send({ email: 'ana@example.com', senha: 'errada' });
   assert.equal(denied.status, 401);
   assert.equal(sent.length, 0);
 
   passwordOk = true;
-  const first = await request(app).post('/usuarios/login').send({ email: 'ana@example.com', senha: 'certa' });
+  const first = await clienteNovo(request(app).post('/usuarios/login')).send({ email: 'ana@example.com', senha: 'certa' });
   const wrong = sent[0] === '000000' ? '111111' : '000000';
   let last;
   for (let i = 0; i < 5; i += 1) {
-    last = await request(app).post('/usuarios/verificar-codigo-login').send({ desafioId: first.body.desafioId, codigo: wrong });
+    last = await clienteNovo(request(app).post('/usuarios/verificar-codigo-login')).send({ desafioId: first.body.desafioId, codigo: wrong });
   }
   assert.equal(last.status, 429);
-  const after5 = await request(app).post('/usuarios/verificar-codigo-login').send({ desafioId: first.body.desafioId, codigo: sent[0] });
+  const after5 = await clienteNovo(request(app).post('/usuarios/verificar-codigo-login')).send({ desafioId: first.body.desafioId, codigo: sent[0] });
   assert.equal(after5.status, 400);
 });
 
@@ -258,11 +272,12 @@ test('google login ignores a picture URL that is not from Google', async (t) => 
 
 test('profile update reports duplicate email as a conflict without changing the account', async (t) => {
   let updateCalled = false;
-  const account = { id: user.id, usuarioId: user.id, email: 'ana@example.com', update: async () => { updateCalled = true; } };
+  const account = { id: user.id, usuarioId: user.id, email: 'ana@example.com', senha: 'hash', update: async () => { updateCalled = true; } };
   t.after(stub(Usuario, 'findByPk', async () => account));
   t.after(stub(Usuario, 'findOne', async () => ({ id: 99 })));
+  t.after(stub(bcrypt, 'compare', async () => true));
 
-  const response = await request(app).put(`/usuarios/${user.id}`).set(auth).send({ email: 'outro@example.com' });
+  const response = await request(app).put(`/usuarios/${user.id}`).set(auth).send({ email: 'outro@example.com', senhaAtual: 'senha-atual' });
   assert.equal(response.status, 409);
   assert.equal(updateCalled, false);
 });
@@ -275,7 +290,7 @@ test('password change requires the current password and persists only a newly ha
   t.after(stub(bcrypt, 'hash', async () => 'new-hash'));
 
   const response = await request(app).put(`/usuarios/${user.id}/senha`).set(auth).send({
-    senhaAtual: 'old-password', novaSenha: 'new-password-123'
+    senhaAtual: 'old-password', novaSenha: 'New-password-123!'
   });
   assert.equal(response.status, 200);
   assert.equal(response.body.mensagem, 'Senha alterada com sucesso.');

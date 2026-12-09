@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const fotoUpload = require('../middleware/fotoUpload');
 const { autenticar, verificarAdmin, verificarProprietario } = require('../middleware/auth');
+const { criarLimitadorAutenticacao } = require('../middleware/authRateLimit');
 const {
   criarUsuario,
   listarUsuarios,
@@ -11,15 +12,23 @@ const {
   login,
   verificarCodigoLogin,
   reenviarCodigoLogin,
+  reenviarCodigoRecuperacao,
+  solicitarRecuperacaoSenha,
+  verificarCodigoRecuperacao,
+  redefinirSenhaRecuperada,
   loginGoogle
 } = require('../controllers/usuarioController');
 
 const router = Router();
 
 router.post('/', fotoUpload, criarUsuario);
-router.post('/login', login);
-router.post('/verificar-codigo-login', verificarCodigoLogin);
-router.post('/reenviar-codigo-login', reenviarCodigoLogin);
+router.post('/login', criarLimitadorAutenticacao(), login);
+router.post('/verificar-codigo-login', criarLimitadorAutenticacao(), verificarCodigoLogin);
+router.post('/reenviar-codigo-login', criarLimitadorAutenticacao(), reenviarCodigoLogin);
+router.post('/recuperacao-senha', criarLimitadorAutenticacao(), solicitarRecuperacaoSenha);
+router.post('/verificar-codigo-recuperacao', criarLimitadorAutenticacao(), verificarCodigoRecuperacao);
+router.post('/reenviar-codigo-recuperacao', criarLimitadorAutenticacao(), reenviarCodigoRecuperacao);
+router.post('/redefinir-senha-recuperada', redefinirSenhaRecuperada);
 router.post('/google', loginGoogle);
 
 router.use(autenticar);

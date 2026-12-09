@@ -20,6 +20,11 @@ const Usuario = sequelize.define('Usuario', {
     type: DataTypes.STRING(255),
     allowNull: false
   },
+  senhaAlteradaEm: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    field: 'senha_alterada_em'
+  },
   googleSub: {
     type: DataTypes.STRING(255),
     allowNull: true,

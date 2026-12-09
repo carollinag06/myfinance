@@ -20,6 +20,7 @@ async function iniciarServidor() {
 
     await sequelize.query(fs.readFileSync(path.join(__dirname, '../database/migrations/20261022_add_payment_method.sql'), 'utf8'));
     await sequelize.query(fs.readFileSync(path.join(__dirname, '../database/migrations/20261023_add_google_sub.sql'), 'utf8'));
+    await sequelize.query(fs.readFileSync(path.join(__dirname, '../database/migrations/20261209_add_senha_alterada_em.sql'), 'utf8'));
 
     server = app.listen(PORT);
     await new Promise((resolve, reject) => {
@@ -30,7 +31,7 @@ async function iniciarServidor() {
     const portaAtiva = server.address().port;
     console.log('Servidor rodando na porta ' + portaAtiva);
   } catch (error) {
-    console.error('Não foi possível iniciar o servidor:', error);
+    console.error('Não foi possível iniciar o servidor:', error.name);
     process.exitCode = 1;
   }
 }

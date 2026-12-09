@@ -6,10 +6,17 @@ const path = require('path');
 require('dotenv').config();
 const Usuario = require('../models/Usuario');
 const { gerarHash, compararSenha } = require('../hash');
+const { validarPoliticaSenha, mensagemPoliticaSenha } = require('../passwordPolicy');
 const { sequelize } = require('../models');
 const { ensureDefaultCategories } = require('../services/defaultCategories');
 const codigoLogin = require('../services/codigoLogin');
+const recuperacaoSenha = require('../services/recuperacaoSenha');
 const googleClient = new OAuth2Client();
+
+const UPLOADS_DIR = path.join(__dirname, '../../uploads');
+
+// Hash de mentira, calculado uma vez: o login gasta o mesmo tempo com e-mail existente ou não.
+const hashFalsoPromise = gerarHash(crypto.randomBytes(16).toString('hex')).catch(() => null);
 
 const normalizarEmail = (email) => typeof email === 'string' ? email.trim().toLowerCase() : '';
 const emailValido = (email) => email.length <= 150 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -17,12 +24,37 @@ const buscarPorEmail = (email) => Usuario.findOne({
   where: sequelize.where(sequelize.fn('LOWER', sequelize.col('email')), email)
 });
 
+// Aceita só números inteiros positivos; qualquer outra coisa vira 400 em vez de erro de banco.
+const parseId = (valor) => {
+  const texto = String(valor);
+  return /^\d{1,18}$/.test(texto) ? texto : null;
+};
+
+const ehAdmin = (req) => req.usuario?.tipoUsuario === 'admin';
+const ehDono = (req, id) => req.usuario && String(req.usuario.id) === String(id);
+const podeAcessar = (req, id) => ehAdmin(req) || ehDono(req, id);
+
+// Apaga o arquivo enviado quando a requisição falha depois do upload.
+const descartarUpload = (req) => {
+  if (!req.file) return;
+  const arquivo = req.file.path || (req.file.filename && path.join(UPLOADS_DIR, path.basename(req.file.filename)));
+  if (arquivo) void fs.unlink(arquivo).catch(() => {});
+};
+
+// Apaga a foto antiga só se for um arquivo local (nunca a URL do Google).
+const apagarFotoLocal = (foto) => {
+  if (foto && path.basename(foto) === foto) {
+    void fs.unlink(path.join(UPLOADS_DIR, foto)).catch(() => {});
+  }
+};
+
 const dadosPublicos = (usuario) => {
   const { senha, googleSub, ...dados } = usuario.toJSON();
   return dados;
 };
 
 const criarUsuario = async (req, res) => {
+  let sucesso = false;
   try {
     const body = req.body || {};
     const nome = typeof body.nome === 'string' ? body.nome.trim() : '';
@@ -36,8 +68,8 @@ const criarUsuario = async (req, res) => {
     if (!emailValido(email)) {
       return res.status(400).json({ error: 'Informe um endereço de e-mail válido com até 150 caracteres.' });
     }
-    if (typeof senha !== 'string' || senha.length < 8 || Buffer.byteLength(senha, 'utf8') > 72) {
-      return res.status(400).json({ error: 'A senha deve ter pelo menos 8 caracteres e não pode exceder 72 bytes.' });
+    if (!validarPoliticaSenha(senha)) {
+      return res.status(400).json({ error: mensagemPoliticaSenha });
     }
 
     if (await buscarPorEmail(email)) {
@@ -190,10 +222,11 @@ const alterarSenha = async (req, res) => {
     }
 
     usuario.senha = await gerarHash(novaSenha);
+    usuario.senhaAlteradaEm = new Date();
     await usuario.save();
     return res.status(200).json({ mensagem: 'Senha alterada com sucesso.' });
   } catch (error) {
-    console.error('Falha ao alterar senha:', error.name, error.message);
+    console.error('Falha ao alterar senha:', error.name);
     return res.status(500).json({ error: 'Não foi possível alterar a senha agora.' });
   }
 };
@@ -285,6 +318,75 @@ const reenviarCodigoLogin = async (req, res) => {
   }
 };
 
+const solicitarRecuperacaoSenha = async (req, res) => {
+  try {
+    const email = normalizarEmail(req.body?.email);
+    if (!emailValido(email)) return res.status(400).json({ error: 'Confira o formato do e-mail.' });
+    const usuario = await buscarPorEmail(email);
+    const { desafioId, expiraEm } = usuario
+      ? await recuperacaoSenha.iniciar(usuario)
+      : recuperacaoSenha.iniciarFantasma();
+    return res.status(202).json({ mensagem: 'Se houver uma conta com esse e-mail, enviaremos um código.', desafioId, expiraEm });
+  } catch (error) {
+    console.error('Falha ao solicitar recuperação de senha:', error.name);
+    return res.status(500).json({ error: 'Não foi possível solicitar a recuperação agora.' });
+  }
+};
+
+const reenviarCodigoRecuperacao = async (req, res) => {
+  try {
+    const resultado = await recuperacaoSenha.reenviar((req.body || {}).desafioId);
+    if (!resultado.ok) return res.status(resultado.status).json({ error: resultado.error });
+    return res.status(200).json({ mensagem: 'Enviamos um novo código.', expiraEm: resultado.expiraEm });
+  } catch (error) {
+    console.error('Falha ao reenviar código de recuperação:', error.name);
+    return res.status(503).json({ error: 'Não foi possível enviar o código agora. Tente novamente.' });
+  }
+};
+
+const verificarCodigoRecuperacao = (req, res) => {
+  const { desafioId, codigo } = req.body || {};
+  if (typeof desafioId !== 'string' || typeof codigo !== 'string' || !/^\d{6}$/.test(codigo)) {
+    return res.status(400).json({ error: 'Informe o código de 6 dígitos.' });
+  }
+  const resultado = recuperacaoSenha.verificar(desafioId, codigo);
+  if (!resultado.ok) return res.status(resultado.status).json({ error: resultado.error });
+  return res.status(200).json({ token: resultado.token, expiraEm: 600 });
+};
+
+const redefinirSenhaRecuperada = async (req, res) => {
+  let tokenValidado = false;
+  let tokenConsumido = false;
+  try {
+    const { token, novaSenha } = req.body || {};
+    if (typeof token !== 'string' || !token || typeof novaSenha !== 'string') {
+      return res.status(400).json({ error: 'Informe o código verificado e a nova senha.' });
+    }
+    if (!validarPoliticaSenha(novaSenha)) {
+      return res.status(400).json({ error: mensagemPoliticaSenha });
+    }
+    const autorizado = recuperacaoSenha.validarToken(token);
+    if (!autorizado) return res.status(400).json({ error: 'Verificação expirada ou inválida. Solicite outro código.' });
+    tokenValidado = true;
+    const usuario = await Usuario.findByPk(autorizado.usuarioId);
+    if (!usuario) return res.status(400).json({ error: 'Conta não encontrada.' });
+    if (await compararSenha(novaSenha, usuario.senha)) {
+      return res.status(400).json({ error: 'A nova senha deve ser diferente da senha atual.' });
+    }
+    const senha = await gerarHash(novaSenha);
+    await usuario.update({ senha, senhaAlteradaEm: new Date() });
+    recuperacaoSenha.consumirToken(token);
+    tokenConsumido = true;
+    recuperacaoSenha.enviarAviso(usuario);
+    return res.status(200).json({ mensagem: 'Senha redefinida com sucesso. Entre com sua nova senha.' });
+  } catch (error) {
+    console.error('Falha ao redefinir senha:', error.name);
+    return res.status(500).json({ error: 'Não foi possível redefinir a senha agora.' });
+  } finally {
+    if (tokenValidado && !tokenConsumido) recuperacaoSenha.liberarToken(req.body?.token);
+  }
+};
+
 // Aceita só a URL de foto do próprio Google (https em *.googleusercontent.com) e que caiba na coluna.
 const fotoGoogleValida = (url) => {
   if (typeof url !== 'string' || url.length > 255) return null;
@@ -362,5 +464,9 @@ module.exports = {
   login,
   verificarCodigoLogin,
   reenviarCodigoLogin,
+  solicitarRecuperacaoSenha,
+  reenviarCodigoRecuperacao,
+  verificarCodigoRecuperacao,
+  redefinirSenhaRecuperada,
   loginGoogle
 };
