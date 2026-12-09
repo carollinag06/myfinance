@@ -147,6 +147,14 @@ export const api = {
     request<{ usuario: Usuario; token: string }>('/usuarios/verificar-codigo-login', 'POST', { desafioId, codigo }),
   reenviarCodigoLogin: (desafioId: string) =>
     request<{ mensagem: string; expiraEm: number }>('/usuarios/reenviar-codigo-login', 'POST', { desafioId }),
+  solicitarRecuperacaoSenha: (email: string) =>
+    request<{ mensagem: string; desafioId: string; expiraEm: number }>('/usuarios/recuperacao-senha', 'POST', { email }),
+  verificarCodigoRecuperacao: (desafioId: string, codigo: string) =>
+    request<{ token: string; expiraEm: number }>('/usuarios/verificar-codigo-recuperacao', 'POST', { desafioId, codigo }),
+  reenviarCodigoRecuperacao: (desafioId: string) =>
+    request<{ mensagem: string; expiraEm: number }>('/usuarios/reenviar-codigo-recuperacao', 'POST', { desafioId }),
+  redefinirSenhaRecuperada: (token: string, novaSenha: string) =>
+    request<{ mensagem: string }>('/usuarios/redefinir-senha-recuperada', 'POST', { token, novaSenha }),
   loginGoogle: (idToken: string) =>
     request<{ usuario: Usuario; token: string }>('/usuarios/google', 'POST', { idToken }),
   register: (nome: string, email: string, senha: string) =>
