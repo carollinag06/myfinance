@@ -10,6 +10,9 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
 }));
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: { signOut: jest.fn() },
+}));
 jest.mock('../src/api', () => ({
   api: { login: jest.fn(), register: jest.fn(), verificarCodigoLogin: jest.fn(), reenviarCodigoLogin: jest.fn() },
   setAccessToken: jest.fn(),

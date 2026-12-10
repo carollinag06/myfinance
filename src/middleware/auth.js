@@ -88,5 +88,5 @@ const verificarAdmin = (req, res, next) => {
 module.exports = {
   autenticar,
   verificarProprietario,
-  verificarAdmin
+  verificarAdmin,
 };

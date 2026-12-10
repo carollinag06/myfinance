@@ -1,5 +1,6 @@
 import { confirmAction } from '../src/feedback';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import React, { useState } from 'react';
@@ -7,6 +8,7 @@ import { Image, Platform, Pressable, Text, View } from 'react-native';
 import { api, fotoUsuarioUrl, Usuario } from '../src/api';
 import { useAuth } from '../src/session';
 import { colors } from '../src/theme';
+import { POLITICA_SENHA_TEXTO, senhaTemPoliticaValida } from '../src/passwordPolicy';
 import { Field, InlineNotice, Panel, PrimaryButton, Screen } from '../src/ui';
 
 const MAX_FOTO_BYTES = 5 * 1024 * 1024;
@@ -141,8 +143,8 @@ export default function ProfileScreen() {
       setError('Preencha os três campos para alterar a senha.');
       return;
     }
-    if (novaSenha.length < 8) {
-      setError('A nova senha deve ter pelo menos 8 caracteres.');
+    if (!senhaTemPoliticaValida(novaSenha)) {
+      setError(POLITICA_SENHA_TEXTO);
       return;
     }
     if (novaSenha !== confirmarSenha) {
@@ -198,22 +200,16 @@ export default function ProfileScreen() {
           accessibilityLabel={mostrarSenha ? 'Cancelar alteração de senha' : 'Mudar senha'}
           accessibilityState={{ expanded: mostrarSenha }}
           disabled={senhaLoading}
-          onPress={() => {
-            setMostrarSenha(!mostrarSenha);
-            setSenhaAtual('');
-            setNovaSenha('');
-            setConfirmarSenha('');
-            setError('');
-            setSaved('');
-          }}
+          onPress={() => router.push('/(auth)/recuperar-senha')}
           style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 }}
         >
           <Ionicons name="lock-closed-outline" size={22} color={colors.primaryLight} />
-          <Text style={{ color: colors.text, fontSize: 17, fontWeight: '700', flex: 1 }}>{mostrarSenha ? 'Cancelar alteração de senha' : 'Mudar senha'}</Text>
-          <Ionicons name={mostrarSenha ? 'chevron-up' : 'chevron-down'} size={20} color={colors.primaryLight} />
+          <Text style={{ color: colors.text, fontSize: 17, fontWeight: '700', flex: 1 }}>Redefinir senha pelo e-mail</Text>
+          <Ionicons name="chevron-forward" size={20} color={colors.primaryLight} />
         </Pressable>
-        {mostrarSenha ? <>
+        {false ? <>
         <Text style={{ color: colors.muted, fontSize: 13 }}>Confirme sua senha atual para cadastrar uma nova.</Text>
+        <Text style={{ color: colors.muted, fontSize: 13 }}>{POLITICA_SENHA_TEXTO}</Text>
         <Field value={senhaAtual} onChangeText={setSenhaAtual} placeholder="Senha atual" secureTextEntry autoCapitalize="none" autoCorrect={false} />
         <Field value={novaSenha} onChangeText={setNovaSenha} placeholder="Nova senha (mínimo 8 caracteres)" secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} />
         <Field value={confirmarSenha} onChangeText={setConfirmarSenha} placeholder="Confirme a nova senha" secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} />

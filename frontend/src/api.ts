@@ -142,7 +142,7 @@ export const api = {
   putMultipart: <T,>(path: string, body: FormData) => requestMultipart<T>(path, 'PUT', body),
   delete: <T,>(path: string) => request<T>(path, 'DELETE'),
   login: (email: string, senha: string) =>
-    request<{ codigoNecessario: true; desafioId: string; expiraEm: number }>('/usuarios/login', 'POST', { email, senha }),
+    request<{ usuario: Usuario; token: string }>('/usuarios/login', 'POST', { email, senha }),
   verificarCodigoLogin: (desafioId: string, codigo: string) =>
     request<{ usuario: Usuario; token: string }>('/usuarios/verificar-codigo-login', 'POST', { desafioId, codigo }),
   reenviarCodigoLogin: (desafioId: string) =>
@@ -158,7 +158,7 @@ export const api = {
   loginGoogle: (idToken: string) =>
     request<{ usuario: Usuario; token: string }>('/usuarios/google', 'POST', { idToken }),
   register: (nome: string, email: string, senha: string) =>
-    request<Usuario>('/usuarios', 'POST', { nome, email, senha }),
+    request<{ codigoNecessario: true; desafioId: string; expiraEm: number }>('/usuarios', 'POST', { nome, email, senha }),
 };
 
 export function apiBaseUrl() {

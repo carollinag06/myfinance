@@ -1,8 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Animated,
   Pressable,
+  Platform,
   ScrollView,
   StyleProp,
   StyleSheet,
@@ -36,7 +39,22 @@ export function Screen({
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      {scroll ? <ScrollView keyboardShouldPersistTaps="handled">{content}</ScrollView> : content}
+      {scroll ? (
+        <KeyboardAvoidingView
+          style={styles.keyboardAvoiding}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+            automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+            scrollsChildToFocus
+            contentContainerStyle={Platform.OS === 'web' ? undefined : styles.scrollContent}
+          >
+            {content}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      ) : content}
     </SafeAreaView>
   );
 }
@@ -71,10 +89,17 @@ export function PrimaryButton({
   icon?: keyof typeof Ionicons.glyphMap;
   tone?: 'primary' | 'danger';
 }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const animatePress = (toValue: number) => {
+    Animated.spring(scale, { toValue, speed: 24, bounciness: 2, useNativeDriver: true }).start();
+  };
   return (
+    <Animated.View style={{ transform: [{ scale }] }}>
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
+      onPressIn={() => animatePress(0.98)}
+      onPressOut={() => animatePress(1)}
       disabled={disabled || loading}
       style={({ pressed }) => [styles.primaryButton, tone === 'danger' && { backgroundColor: '#B42332' }, pressed && styles.pressed, (disabled || loading) && styles.disabled]}
     >
@@ -85,6 +110,7 @@ export function PrimaryButton({
         </>
       )}
     </Pressable>
+    </Animated.View>
   );
 }
 
@@ -125,6 +151,8 @@ export function EmptyState({ label }: { label: string }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  keyboardAvoiding: { flex: 1 },
+  scrollContent: { flexGrow: 1, paddingBottom: 24 },
   content: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 36, gap: 14 },
   contentFill: { flex: 1 },
   title: { color: colors.text, fontSize: 27, fontWeight: '800', letterSpacing: 0.2 },

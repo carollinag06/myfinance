@@ -1,12 +1,14 @@
-import { showSuccess } from '../src/feedback';
+import { confirmAction, showSuccess } from '../src/feedback';
 import { transactionStatus } from '../src/transactions';
 import { DateField } from '../src/DateField';
+import { formatCentsInput, parseMasked, toMasked } from '../src/money';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { api, Cartao, Categoria, Transacao, toAmount } from '../src/api';
 import { localDateISO } from '../src/date';
+import { notifyTransactionChange } from '../src/transactionEvents';
 import { Field, InlineNotice, PrimaryButton, Screen, LoadingState } from '../src/ui';
 import { colors } from '../src/theme';
 
@@ -25,12 +27,14 @@ export default function NewTransactionScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const [status, setStatus] = useState<'previsto' | 'realizado'>('realizado');
   const [editingInstallment, setEditingInstallment] = useState(false);
+  const [installmentGroup, setInstallmentGroup] = useState<string | null>(null);
   const [formLoading, setFormLoading] = useState(!!id);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadVersion, setLoadVersion] = useState(0);
   const [categories, setCategories] = useState<Categoria[]>([]);
   const [cards, setCards] = useState<Cartao[]>([]);
   const [description, setDescription] = useState('');
+  // Guarda o texto já formatado (ex.: "1.234,56"); o número real sai de parseMasked no submit.
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(localDateISO());
   const [type, setType] = useState<'despesa' | 'receita'>('despesa');
@@ -54,11 +58,12 @@ export default function NewTransactionScreen() {
         setCategories(categoryList);
         setCards(cardList);
         if (transaction) {
-          setDescription(transaction.descricao); setAmount(String(toAmount(transaction.valor)));
+          setDescription(transaction.descricao); setAmount(toMasked(toAmount(transaction.valor)));
           setDate(transaction.data); setType(transaction.tipo); setStatus(transactionStatus(transaction));
           setCategoryId(transaction.categoriaId ?? null); setCardId(transaction.cartaoId ?? null);
           setPaymentMethod(transaction.formaPagamento || (transaction.cartaoId != null ? 'cartao' : 'a_vista'));
           setEditingInstallment(!!transaction.grupoParcelamento);
+          setInstallmentGroup(transaction.grupoParcelamento ?? null);
         }
         setFormLoading(false);
       }
@@ -71,7 +76,7 @@ export default function NewTransactionScreen() {
   async function submit() {
     if (loading || formLoading || loadFailed) return;
     setError('');
-    const numericAmount = Number(amount.trim().replace(',', '.'));
+    const numericAmount = parseMasked(amount);
     const installmentCount = Number(totalParcelas);
     if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
       setError('Informe uma descrição e um valor maior que zero.');
@@ -113,6 +118,42 @@ export default function NewTransactionScreen() {
     }
   }
 
+  async function deleteTransaction(deleteGroup: boolean) {
+    if (!id || loading) return;
+    setLoading(true);
+    try {
+      await api.delete(deleteGroup && installmentGroup
+        ? '/transacoes/grupos/' + installmentGroup
+        : '/transacoes/' + id);
+      notifyTransactionChange();
+      showSuccess(deleteGroup ? 'Compra parcelada excluída.' : 'Transação excluída.');
+      router.back();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function confirmDelete() {
+    if (!id) return;
+    confirmAction(
+      'Excluir transação',
+      installmentGroup
+        ? 'Deseja excluir somente esta parcela ou a compra parcelada inteira? Esta ação não pode ser desfeita.'
+        : 'Deseja excluir esta transação? Esta ação não pode ser desfeita.',
+      [
+        { label: installmentGroup ? 'Só esta parcela' : 'Excluir', destructive: true, run: () => deleteTransaction(false) },
+        ...(installmentGroup
+          ? [{ label: 'Toda a compra', destructive: true, run: () => deleteTransaction(true) }]
+          : []),
+      ],
+    );
+  }
+
+  const categoriesOfType = categories.filter((item) => item.tipo === type);
+  const orderedCategories = [
+    ...categoriesOfType.filter((item) => !item.isPadrao),
+    ...categoriesOfType.filter((item) => item.isPadrao),
+  ];
   if (formLoading) return <Screen title="Editar transação"><LoadingState label="Carregando transação..." /></Screen>;
   if (loadFailed) return <Screen title={id ? 'Editar transação' : 'Nova transação'}><InlineNotice>{error}</InlineNotice><PrimaryButton label="Tentar novamente" onPress={() => setLoadVersion(value => value + 1)} /></Screen>;
 
@@ -126,7 +167,12 @@ export default function NewTransactionScreen() {
         ))}
       </View>
       <Field value={description} onChangeText={setDescription} placeholder="Descrição" maxLength={255} />
-      <Field value={amount} onChangeText={setAmount} placeholder={parcelada ? 'Valor total da compra (R$)' : 'Valor (R$)'} keyboardType="decimal-pad" />
+      <Field
+        value={amount ? 'R$ ' + amount : ''}
+        onChangeText={(text) => setAmount(formatCentsInput(text))}
+        placeholder={parcelada ? 'Valor total da compra (R$)' : 'Valor (R$)'}
+        keyboardType="number-pad"
+      />
       <DateField value={date} onChange={value => { setDate(value); if (value > localDateISO()) setStatus('previsto'); }} label="Data" />
       {type === 'despesa' && !id ? (
         <View style={{ padding: 13, borderRadius: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 10 }}>
@@ -149,7 +195,7 @@ export default function NewTransactionScreen() {
           <Ionicons name="pricetags-outline" size={22} color={colors.primaryLight} />
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 4, gap: 8 }}>
-          {[{ id: null, nome: 'Sem categoria', tipo: type }, ...categories.filter(item => item.tipo === type)].map(item => {
+          {[{ id: null, nome: 'Sem categoria', tipo: type }, ...orderedCategories].map(item => {
             const selected = categoryId === item.id;
             return <Pressable
               key={item.id ?? 'none'}
@@ -166,6 +212,10 @@ export default function NewTransactionScreen() {
               {selected ? <Ionicons name="checkmark" size={15} color={colors.primaryLight} /> : null}
             </Pressable>;
           })}
+          <Pressable accessibilityRole="button" accessibilityLabel="Adicionar categoria" onPress={() => router.push('/categorias?novo=1')} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: colors.primaryLight, backgroundColor: pressed ? colors.surfaceLight : 'transparent' })}>
+            <Ionicons name="add" size={18} color={colors.primaryLight} />
+            <Text style={{ color: colors.primaryLight, fontSize: 12, fontWeight: '700' }}>Nova categoria</Text>
+          </Pressable>
         </ScrollView>
         {categories.filter(item => item.tipo === type).length === 0 ? <Text style={{ paddingHorizontal: 16, color: colors.muted, fontSize: 11 }}>Cadastre uma categoria em Mais → Categorias.</Text> : null}
       </View>
@@ -202,6 +252,7 @@ export default function NewTransactionScreen() {
 
       {error ? <InlineNotice>{error}</InlineNotice> : null}
       <PrimaryButton label={id ? 'Salvar alterações' : 'Salvar transação'} onPress={submit} loading={loading} />
+      {id ? <PrimaryButton label="Excluir transação" tone="danger" onPress={confirmDelete} disabled={loading} /> : null}
     </Screen>
   );
 }

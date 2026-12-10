@@ -1,6 +1,6 @@
 import { confirmAction, showSuccess } from '../src/feedback';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, router } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { api, Categoria } from '../src/api';
@@ -8,12 +8,13 @@ import { Field, InlineNotice, LoadingState, Panel, PrimaryButton, Screen } from 
 import { colors } from '../src/theme';
 
 export default function CategoriesScreen() {
+  const { novo } = useLocalSearchParams<{ novo?: string }>();
   const [fetching, setFetching] = useState(true);
   const [items, setItems] = useState<Categoria[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [type, setType] = useState<'despesa' | 'receita'>('despesa');
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(novo === '1');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -29,6 +30,11 @@ export default function CategoriesScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  const orderedItems = [
+    ...items.filter((item) => !item.isPadrao),
+    ...items.filter((item) => item.isPadrao),
+  ];
 
   async function add() {
     if (loading) return;
@@ -84,7 +90,7 @@ export default function CategoriesScreen() {
       {fetching ? <LoadingState label="Carregando..." /> : null}
       {error ? <InlineNotice>{error}</InlineNotice> : null}
       {!fetching && !error && items.length === 0 ? <Panel><Text style={{ color: colors.muted, textAlign: 'center' }}>Nenhuma categoria cadastrada.</Text></Panel> : null}
-      {items.map((item) => (
+      {orderedItems.map((item) => (
         <Panel key={item.id} style={{ padding: 13 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
             <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: 'rgba(138,43,226,0.15)', alignItems: 'center', justifyContent: 'center' }}>
