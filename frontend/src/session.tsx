@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
-import { api, setAccessToken, Usuario } from './api';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import { ApiError, api, setAccessToken, Usuario } from './api';
 
 interface Session {
   token: string;
@@ -15,6 +16,17 @@ export class ContaCriadaSemCodigoError extends Error {
     super(message);
     this.name = 'ContaCriadaSemCodigoError';
     Object.setPrototypeOf(this, ContaCriadaSemCodigoError.prototype);
+  }
+}
+
+/** O e-mail já tem conta (por exemplo, criada com o Google) e a senha informada não entrou. */
+export class ContaJaExisteError extends Error {
+  constructor(
+    message = 'Este e-mail já tem uma conta. Se você criou com o Google, use "Entrar com Google" na tela de login. Se não, confira a senha.',
+  ) {
+    super(message);
+    this.name = 'ContaJaExisteError';
+    Object.setPrototypeOf(this, ContaJaExisteError.prototype);
   }
 }
 
@@ -80,9 +92,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const entrar = useCallback(async (email: string, senha: string) => {
-    // A senha correta não abre a sessão: o servidor envia um código por e-mail.
+    // Login comum valida as credenciais e abre a sessão sem etapa de código.
     const resposta = await api.login(email.trim().toLowerCase(), senha);
-    setDesafio(resposta.desafioId);
+    await writeSession(JSON.stringify(resposta));
+    setAccessToken(resposta.token);
+    setUsuario(resposta.usuario);
   }, []);
 
   const confirmarCodigo = useCallback(async (codigo: string) => {
@@ -92,7 +106,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session = await api.verificarCodigoLogin(desafio, codigo);
     } catch (e) {
       // Código expirado ou bloqueado: volta para a senha.
-      if (e instanceof Error && /Entre novamente/.test(e.message)) setDesafio(null);
+      // 410 = expirado. Ajuste o status ao que o seu backend devolve; o texto fica como reserva.
+      const expirado =
+        (e instanceof ApiError && e.status === 410) ||
+        (e instanceof Error && /Entre novamente/.test(e.message));
+      if (expirado) setDesafio(null);
       throw e;
     }
     await writeSession(JSON.stringify(session));
@@ -116,19 +134,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cadastrar = useCallback(async (nome: string, email: string, senha: string) => {
-    await api.register(nome.trim(), email.trim().toLowerCase(), senha);
     try {
-      await entrar(email, senha);
-    } catch {
-      throw new ContaCriadaSemCodigoError();
+      const resposta = await api.register(nome.trim(), email.trim().toLowerCase(), senha);
+      setDesafio(resposta.desafioId);
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) throw e;
+      // Conta já existe: só segue se a senha informada for a da conta.
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          await entrar(email, senha);
+        } catch (loginErr) {
+          // Conta criada só com Google (sem senha) ou senha diferente.
+          if (loginErr instanceof ApiError && (loginErr.status === 400 || loginErr.status === 401)) {
+            throw new ContaJaExisteError();
+          }
+          throw loginErr;
+        }
+        return;
+      }
+      throw e;
     }
-  }, [entrar]);
+  }, []);
 
   const sair = useCallback(async () => {
     setDesafio(null);
     setAccessToken(null);
     setUsuario(null);
     await writeSession(null);
+    if (Platform.OS !== 'web') await GoogleSignin.signOut().catch(() => {});
   }, []);
 
   const atualizarUsuario = useCallback(async (updated: Usuario) => {

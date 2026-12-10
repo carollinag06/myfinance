@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import React from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { api } from '../src/api';
+import { api, fotoUsuarioUrl } from '../src/api';
 import { useAuth } from '../src/session';
 import { PasswordField } from '../src/PasswordField';
 import LoginScreen from '../app/(auth)/login';
@@ -34,6 +34,11 @@ jest.mock('expo-auth-session/providers/google', () => {
   };
 });
 jest.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: jest.fn() }));
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: { configure: jest.fn(), hasPlayServices: jest.fn(), signIn: jest.fn(), signOut: jest.fn() },
+  isErrorWithCode: jest.fn(() => false),
+  statusCodes: { SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED', PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE', IN_PROGRESS: 'IN_PROGRESS' },
+}));
 jest.mock('expo-router', () => {
   const ReactModule = require('react');
   const { Text: TextComponent, View: ViewComponent } = require('react-native');
@@ -105,6 +110,7 @@ const incomeCategory = { id: 2, nome: 'Salário', tipo: 'receita', usuarioId: 7 
 
 beforeEach(() => {
   jest.clearAllMocks();
+  (fotoUsuarioUrl as jest.Mock).mockReturnValue(null);
   mockGoogle.__mockState.response = null;
   mockGoogle.__mockState.prompt.mockReset().mockResolvedValue({ type: 'dismiss' });
   mockSetSegments(['index']);
@@ -267,8 +273,8 @@ describe('main finance flows', () => {
   it('calculates the dashboard month balance and links the greeting to the account', async () => {
     mockApi.get.mockImplementation(async (path: string) => {
       if (path === '/transacoes') return [
-        { id: 1, descricao: 'Salário', tipo: 'receita', valor: '3200', data: `${currentMonth}-04` },
-        { id: 2, descricao: 'Mercado', tipo: 'despesa', valor: '200', data: `${currentMonth}-08` },
+        { id: 1, descricao: 'Salário', tipo: 'receita', valor: '3200', data: `${currentMonth}-01` },
+        { id: 2, descricao: 'Mercado', tipo: 'despesa', valor: '200', data: `${currentMonth}-01` },
       ] as never;
       if (path === '/cartoes') return [{ id: 1, nome: 'Visa', limite: 1000 }] as never;
       return [] as never;
@@ -279,6 +285,20 @@ describe('main finance flows', () => {
     expect(screen.getByText(/3\.000,00/)).toBeTruthy();
     await fireEvent.press(screen.getByText('Ver análises mensais'));
     expect(mockRouter.push).toHaveBeenCalledWith('/analises');
+  });
+
+  it('shows the profile photo and opens a recent transaction for editing', async () => {
+    mockUseAuth.mockReturnValue({ usuario: { id: 7, nome: 'Ana Silva', foto: 'perfil.png' } });
+    (fotoUsuarioUrl as jest.Mock).mockReturnValue('https://example.com/perfil.png');
+    mockApi.get.mockImplementation(async (path: string) => path === '/transacoes'
+      ? [{ id: 42, descricao: 'Café', tipo: 'despesa', valor: 12, data: `${currentMonth}-08` }] as never
+      : [] as never);
+
+    await render(<Dashboard />);
+    await screen.findByText('Café');
+    expect(screen.getByTestId('profile-photo').props.source).toEqual({ uri: 'https://example.com/perfil.png' });
+    await fireEvent.press(screen.getByRole('button', { name: 'Editar Café' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/nova-transacao?id=42');
   });
 
   it('searches the statement by category and filters transaction types', async () => {
@@ -357,12 +377,27 @@ describe('main finance flows', () => {
     }));
   });
 
+  it('opens category creation from the end of the transaction filters', async () => {
+    mockApi.get.mockImplementation(async (path: string) => path === '/categorias' ? [expenseCategory] as never : [] as never);
+    await render(<TransactionsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Filtros' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Adicionar categoria' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/categorias?novo=1');
+  });
+
+  it('shows the category form immediately when opened from transactions', async () => {
+    expoRouterMock.setLocalSearchParams({ novo: '1' });
+    await render(<CategoriesScreen />);
+    expect(screen.getByPlaceholderText('Nome')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Salvar categoria' })).toBeTruthy();
+  });
+
   it('calculates budget progress from expenses for the selected month', async () => {
     const [year, month] = currentMonth.split('-').map(Number);
     mockApi.get.mockImplementation(async (path: string) => {
       if (path === '/orcamentos') return [{ id: 1, valor: 500, mes: month, ano: year, categoriaId: 1, categoria: expenseCategory }] as never;
       if (path === '/categorias') return [expenseCategory] as never;
-      return [{ id: 1, valor: 600, tipo: 'despesa', data: `${currentMonth}-15`, categoriaId: 1 }] as never;
+      return [{ id: 1, valor: 600, tipo: 'despesa', data: `${currentMonth}-01`, categoriaId: 1 }] as never;
     });
 
     await render(<BudgetsScreen />);

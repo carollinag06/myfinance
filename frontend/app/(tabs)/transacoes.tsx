@@ -15,6 +15,10 @@ import { colors } from '../../src/theme';
 const currency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 const dateLabel = formatDateBR;
 const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+const monthTitle = (key: string) => {
+  const [year, month] = key.split('-').map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+};
 
 export default function TransactionsScreen() {
   const [transactions, setTransactions] = useState<Transacao[]>([]);
@@ -26,7 +30,7 @@ export default function TransactionsScreen() {
   const [typeFilter, setTypeFilter] = useState<'todos' | 'despesa' | 'receita'>('todos');
   const [categoryFilter, setCategoryFilter] = useState<number[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(monthKey(new Date()));
-  const [allMonths, setAllMonths] = useState(false);
+  const [allMonths, setAllMonths] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -59,6 +63,16 @@ export default function TransactionsScreen() {
       return matchesQuery && matchesType && matchesCategory && matchesMonth && (statusFilter === 'todos' || transactionStatus(item) === statusFilter);
     });
   }, [transactions, query, typeFilter, categoryFilter, allMonths, selectedMonth, statusFilter]);
+  const visibleTransactionsByMonth = useMemo(() => {
+    const groups = new Map<string, Transacao[]>();
+    for (const item of visibleTransactions) {
+      const key = item.data.slice(0, 7);
+      const group = groups.get(key);
+      if (group) group.push(item);
+      else groups.set(key, [item]);
+    }
+    return Array.from(groups.entries());
+  }, [visibleTransactions]);
 
   function moveMonth(offset: number) {
     const [year, month] = selectedMonth.split('-').map(Number);
@@ -72,7 +86,7 @@ export default function TransactionsScreen() {
     return new Date(year, month - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   })();
 
-  const activeFilterCount = Number(statusFilter !== 'todos') + Number(typeFilter !== 'todos') + Number(categoryFilter.length > 0) + Number(allMonths || selectedMonth !== monthKey(new Date()));
+  const activeFilterCount = Number(statusFilter !== 'todos') + Number(typeFilter !== 'todos') + Number(categoryFilter.length > 0) + Number(!allMonths);
   const filterSummary = [allMonths ? 'Todos os períodos' : monthLabel, typeFilter === 'receita' ? 'Receitas' : typeFilter === 'despesa' ? 'Despesas' : null, categoryFilter.length > 1 ? categoryFilter.length + ' categorias' : categories.find(category => categoryFilter.includes(category.id))?.nome, statusFilter === 'todos' ? null : statusFilter === 'previsto' ? 'Previstos' : 'Realizados'].filter(Boolean).join(' · ');
 
   async function removeOne(item: Transacao) {
@@ -157,8 +171,12 @@ export default function TransactionsScreen() {
             <Text style={{ color: colors.text, fontSize: 12 }}>{categoryFilter.includes(category.id) ? '✓ ' : ''}{category.nome}</Text>
           </Pressable>
         ))}
+        <Pressable accessibilityRole="button" accessibilityLabel="Adicionar categoria" onPress={() => router.push('/categorias?novo=1')} style={({ pressed }) => ({ minHeight: 38, paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.primaryLight, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: pressed ? colors.surfaceLight : 'transparent' })}>
+          <Ionicons name="add" size={16} color={colors.primaryLight} />
+          <Text style={{ color: colors.primaryLight, fontSize: 12, fontWeight: '700' }}>Nova categoria</Text>
+        </Pressable>
       </ScrollView>
-      <Pressable onPress={() => { setStatusFilter('todos'); setQuery(''); setTypeFilter('todos'); setCategoryFilter([]); setSelectedMonth(monthKey(new Date())); setAllMonths(false); }} accessibilityRole="button" style={{ alignSelf: 'flex-end', padding: 10 }}>
+      <Pressable onPress={() => { setStatusFilter('todos'); setQuery(''); setTypeFilter('todos'); setCategoryFilter([]); setSelectedMonth(monthKey(new Date())); setAllMonths(true); }} accessibilityRole="button" style={{ alignSelf: 'flex-end', padding: 10 }}>
         <Text style={{ color: colors.primaryLight, fontSize: 12, fontWeight: '700' }}>Limpar filtros</Text>
       </Pressable>
 
@@ -168,7 +186,10 @@ export default function TransactionsScreen() {
       {error ? <InlineNotice>{error}</InlineNotice> : null}
       {loading && transactions.length === 0 ? <LoadingState /> : null}
       {!loading && !error && visibleTransactions.length === 0 ? <Panel><EmptyState label={transactions.length ? 'Nenhum lançamento corresponde a esses filtros.' : 'Ainda não há lançamentos.'} /></Panel> : null}
-      {visibleTransactions.map((item) => (
+      {visibleTransactionsByMonth.map(([month, monthTransactions]) => (
+        <View key={month} style={{ gap: 10 }}>
+          <Text style={{ color: colors.primaryLight, fontSize: 14, fontWeight: '700', textTransform: 'capitalize' }}>{monthTitle(month)}</Text>
+          {monthTransactions.map((item) => (
         <Panel key={item.id} style={{ padding: 13 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
             <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: item.tipo === 'receita' ? colors.successSoft : colors.dangerSoft, alignItems: 'center', justifyContent: 'center' }}>
@@ -197,6 +218,8 @@ export default function TransactionsScreen() {
           </View>
 
         </Panel>
+          ))}
+        </View>
       ))}
     </Screen>
   );

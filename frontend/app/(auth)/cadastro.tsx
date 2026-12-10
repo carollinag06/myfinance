@@ -16,18 +16,7 @@ import { ApiError } from '../../src/api';
 import { CodigoLoginForm } from '../../src/CodigoLoginForm';
 import { colors } from '../../src/theme';
 import { Field, InlineNotice, PrimaryButton, Screen } from '../../src/ui';
-
-const SENHA_MIN_CARACTERES = 8;
-const SENHA_MAX_BYTES = 72;
-
-function utf8ByteLength(value: string) {
-  let length = 0;
-  for (const character of value) {
-    const codePoint = character.codePointAt(0) || 0;
-    length += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-  }
-  return length;
-}
+import { POLITICA_SENHA_TEXTO, SENHA_MAX_BYTES, SENHA_MIN_CARACTERES, senhaTemPoliticaValida, utf8ByteLength } from '../../src/passwordPolicy';
 
 export default function RegisterScreen() {
   const { cadastrar, desafio } = useAuth();
@@ -45,13 +34,13 @@ export default function RegisterScreen() {
   const confirmacaoRef = useRef<TextInput>(null);
 
   const senhaBytes = utf8ByteLength(senha);
-  const senhaCurta = senha.length < SENHA_MIN_CARACTERES;
+  const senhaCurta = [...senha].length < SENHA_MIN_CARACTERES;
   const senhaLonga = senhaBytes > SENHA_MAX_BYTES;
-  const senhaValida = !senhaCurta && !senhaLonga;
+  const senhaValida = senhaTemPoliticaValida(senha);
 
   const hintTexto = senhaLonga
     ? 'Senha muito longa. Encurte um pouco (acentos e emojis ocupam mais espaço).'
-    : 'Use pelo menos 8 caracteres.';
+    : POLITICA_SENHA_TEXTO;
 
   async function submit() {
     if (loading) return;
@@ -74,11 +63,15 @@ export default function RegisterScreen() {
       return;
     }
     if (senhaCurta) {
-      setError('Use uma senha com pelo menos 8 caracteres.');
+      setError(POLITICA_SENHA_TEXTO);
       return;
     }
     if (senhaLonga) {
       setError('A senha é muito longa. Encurte um pouco e tente novamente.');
+      return;
+    }
+    if (!senhaTemPoliticaValida(senha)) {
+      setError(POLITICA_SENHA_TEXTO);
       return;
     }
     if (senha !== confirmacao) {
@@ -106,12 +99,15 @@ export default function RegisterScreen() {
     <Screen scroll={false}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
       >
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={Platform.OS === 'web' ? styles.content : [styles.content, styles.keyboardContent]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          scrollsChildToFocus
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.container}>
@@ -214,6 +210,7 @@ export default function RegisterScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { flexGrow: 1, justifyContent: 'center', paddingVertical: 16 },
+  keyboardContent: { paddingBottom: 24 },
   container: { width: '100%', maxWidth: 420, alignSelf: 'center', gap: 28 },
   header: { alignItems: 'center', gap: 9 },
   logo: {

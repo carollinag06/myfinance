@@ -21,6 +21,11 @@ export default function MoreScreen() {
   const tipoConta = usuario?.tipoUsuario === 'admin' ? 'Administrador' : 'Usuário';
   return (
     <Screen title="Mais" subtitle="Ajustes e ferramentas da sua conta.">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Abrir perfil do usuário"
+        onPress={() => router.push('/perfil')}
+      >
       <Panel style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}>
         {fotoUrl ? (
           <Image source={{ uri: fotoUrl }} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: colors.surfaceLight }} />
@@ -35,6 +40,7 @@ export default function MoreScreen() {
           <Text style={{ color: colors.primaryLight, fontSize: 12, marginTop: 4 }}>{tipoConta}</Text>
         </View>
       </Panel>
+      </Pressable>
       {links.map((item) => (
         <Pressable key={item.title} onPress={() => router.push(item.path)}>
           <Panel style={{ flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14 }}>

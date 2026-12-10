@@ -55,7 +55,10 @@ export default function LoginScreen() {
 
   useEffect(() => {
     if (Platform.OS !== 'web') {
-      GoogleSignin.configure({ webClientId: googleWebClientId });
+      GoogleSignin.configure({
+        webClientId: googleWebClientId,
+        iosClientId: googleIosClientId,
+      });
     }
   }, []);
 
@@ -112,6 +115,7 @@ export default function LoginScreen() {
       setLoading(true);
       try {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+        await GoogleSignin.signOut().catch(() => {});
         const result = await GoogleSignin.signIn();
         if (result.type === 'cancelled') return;
 
@@ -119,11 +123,15 @@ export default function LoginScreen() {
         if (!idToken) throw new Error('O Google não retornou um token de identidade.');
         await entrarComGoogle(idToken);
       } catch (e) {
+        if (__DEV__) console.warn('Google Sign-In error:', e, isErrorWithCode(e) ? e.code : '');
         if (isErrorWithCode(e) && e.code === statusCodes.SIGN_IN_CANCELLED) return;
         if (isErrorWithCode(e) && e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
           setError('O Google Play Services está indisponível. Atualize-o e tente novamente.');
         } else if (isErrorWithCode(e) && e.code === statusCodes.IN_PROGRESS) {
           setError('O login com Google já está em andamento. Aguarde e tente novamente.');
+        } else if (e instanceof Error && !isErrorWithCode(e)) {
+          // Erro do nosso backend (ex.: token rejeitado): mostra a mensagem dele.
+          setError(e.message);
         } else {
           setError('Não foi possível entrar com Google. Confira a configuração da conta e tente novamente.');
         }
@@ -133,7 +141,6 @@ export default function LoginScreen() {
       return;
     }
 
-    setError(`Redirect: ${googleRequest?.redirectUri}`); // REMOVER após diagnosticar o redirect.
     if (!googleClientId) {
       setError('Configure o ID do Google OAuth no arquivo frontend/.env.');
       return;
@@ -178,12 +185,15 @@ export default function LoginScreen() {
     <Screen scroll={false}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
       >
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={Platform.OS === 'web' ? styles.content : [styles.content, styles.keyboardContent]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          scrollsChildToFocus
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.container}>
@@ -195,54 +205,58 @@ export default function LoginScreen() {
               <Text style={styles.subtitle}>Seu dinheiro, mais organizado.</Text>
             </View>
 
-            {desafio ? <CodigoLoginForm /> : (
-            <View style={styles.form}>
-              <Field
-                value={email}
-                onChangeText={(value) => { setEmail(value); setError(''); }}
-                placeholder="E-mail"
-                accessibilityLabel="E-mail"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="email"
-                textContentType="emailAddress"
-                maxLength={150}
-                returnKeyType="next"
-                submitBehavior="submit"
-                onSubmitEditing={() => senhaRef.current?.focus()}
-              />
-              <PasswordField
-                ref={senhaRef}
-                value={senha}
-                onChangeText={(value) => { setSenha(value); setError(''); }}
-                placeholder="Senha"
-                accessibilityLabel="Senha"
-                autoCapitalize="none"
-                autoComplete="password"
-                textContentType="password"
-                returnKeyType="go"
-                onSubmitEditing={() => { void submit(); }}
-              />
-              {error ? <InlineNotice>{error}</InlineNotice> : null}
-              <PrimaryButton label="Entrar" onPress={submit} loading={loading} />
-              <Pressable
-                onPress={submitGoogle}
-                disabled={loading}
-                style={styles.googleButton}
-                accessibilityRole="button"
-                accessibilityLabel="Entrar com Google"
-              >
-                <Ionicons name="logo-google" size={20} color={colors.text} />
-                <Text style={styles.googleButtonText}>Entrar com Google</Text>
-              </Pressable>
-              <Text style={styles.footer}>
-                Ainda não tem conta?{' '}
-                <Link href="/(auth)/cadastro" style={styles.link}>
-                  Criar conta
-                </Link>
-              </Text>
-            </View>)}
+            {desafio ? (
+              <CodigoLoginForm />
+            ) : (
+              <View style={styles.form}>
+                <Field
+                  value={email}
+                  onChangeText={(value) => { setEmail(value); setError(''); }}
+                  placeholder="E-mail"
+                  accessibilityLabel="E-mail"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  maxLength={150}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => senhaRef.current?.focus()}
+                />
+                <PasswordField
+                  ref={senhaRef}
+                  value={senha}
+                  onChangeText={(value) => { setSenha(value); setError(''); }}
+                  placeholder="Senha"
+                  accessibilityLabel="Senha"
+                  autoCapitalize="none"
+                  autoComplete="password"
+                  textContentType="password"
+                  returnKeyType="go"
+                  onSubmitEditing={() => { void submit(); }}
+                />
+                {error ? <InlineNotice>{error}</InlineNotice> : null}
+                <PrimaryButton label="Entrar" onPress={submit} loading={loading} />
+                <Link href="/(auth)/recuperar-senha" style={styles.link}>Esqueci minha senha</Link>
+                <Pressable
+                  onPress={submitGoogle}
+                  disabled={loading}
+                  style={styles.googleButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Entrar com Google"
+                >
+                  <Ionicons name="logo-google" size={20} color={colors.text} />
+                  <Text style={styles.googleButtonText}>Entrar com Google</Text>
+                </Pressable>
+                <Text style={styles.footer}>
+                  Ainda não tem conta?{' '}
+                  <Link href="/(auth)/cadastro" style={styles.link}>
+                    Criar conta
+                  </Link>
+                </Text>
+              </View>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -259,6 +273,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 16,
   },
+  keyboardContent: { paddingBottom: 24 },
   container: {
     width: '100%',
     maxWidth: 420,
